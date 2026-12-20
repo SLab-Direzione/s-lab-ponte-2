@@ -38,8 +38,13 @@ jobs:
     name: revisione
     permissions:
       contents: read        # leggere script, specifica e il confronto base...sha
-      pull-requests: read   # trovare la PR associata al commit
-      issues: write         # pubblicare/modificare il commento di revisione
+      pull-requests: write  # trovare la PR associata al commit; pubblicare/modificare il commento di
+                             # revisione. Sostituisce "issues: write" (20/12: riprodotto HTTP 403 nel
+                             # pubblicare un commento su una PR nonostante "issues: write" fosse presente
+                             # e confermato dal log della stessa esecuzione - una PR e' anche un issue,
+                             # ma l'endpoint dei commenti su una PR ha richiesto in pratica questo
+                             # permesso specifico. "write" include "read": copre anche la ricerca della
+                             # PR e la lettura dei commenti esistenti, prima fatte con pull-requests: read.
     steps:
       - name: Leggi lo script e la specifica da main (codice fidato)
         env:
