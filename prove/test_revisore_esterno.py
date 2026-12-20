@@ -1,6 +1,7 @@
 """Prove del revisore esterno contro un server finto (GitHub + Gemini). Nessuna rete reale."""
 import hashlib, hmac, http.server, io, json, os, re, sys, tempfile, threading, unittest
 from contextlib import redirect_stdout
+from unittest.mock import patch
 
 QUI = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(QUI, "..", "tools"))
@@ -200,6 +201,51 @@ class Prove(unittest.TestCase):
         self.st.pulls = [dict(self.st.pulls[0], state="closed")]
         rc, _ = self.corri()
         self.assertEqual((rc, self.st.chiamate_gemini), (0, 0))
+
+    def _esegui_su_pagine_finte(self, pagine):
+        """Verifica indipendente di ChatGPT (20/12): simula gh.tutte() che
+        accumula PIU' pagine (100 elementi ciascuna, limite di per_page) PRIMA
+        che il filtro dei candidati venga applicato. I miei test_24/test_24b
+        usavano liste piccole, sempre entro una sola pagina: non dimostravano
+        che la ricerca di ambiguita' o di assenza di candidati resti corretta
+        quando le PR rilevanti sono distribuite su piu' richieste HTTP."""
+        richieste = []
+
+        def get_finto(self_gh, percorso, accetta=None):
+            richieste.append(percorso)
+            return pagine[len(richieste) - 1]
+
+        with patch.object(R.GitHub, "get", get_finto), \
+             patch.object(R, "chiama_gemini", side_effect=AssertionError("chiamata non consentita")), \
+             patch.object(R.GitHub, "commenta", side_effect=AssertionError("commento non consentito")):
+            risultato = R.esegui(self.env, lambda *a: None)
+        return risultato, richieste
+
+    def test_25_ambiguita_su_due_pagine_di_paginazione(self):
+        """Verifica indipendente di ChatGPT: due PR candidate valide, la prima
+        nella pagina 1 (insieme a 99 PR di un altro utente, a riempirla), la
+        seconda da sola in pagina 2. Deve restare un arresto in sicurezza
+        (ambiguo), non una scelta automatica della prima trovata."""
+        idoneo = Stato().pulls[0]
+        estranee = [dict(idoneo, number=100 + i, user={"login": "non-autore"}) for i in range(99)]
+        pagine = [[idoneo] + estranee, [dict(idoneo, number=8)]]
+        risultato, richieste = self._esegui_su_pagine_finte(pagine)
+        self.assertEqual(risultato, 2)
+        self.assertEqual(richieste, ["pulls?state=open&per_page=100&page=1",
+                                     "pulls?state=open&per_page=100&page=2"])
+
+    def test_26_nessun_candidato_su_due_pagine_di_paginazione(self):
+        """Verifica indipendente di ChatGPT: nessuna PR valida in nessuna delle
+        due pagine (estranee nella prima, chiusa l'unica altrimenti idonea;
+        pagina 2 vuota, come la restituirebbe davvero GitHub oltre l'ultima).
+        Deve restare 'niente da fare', non un errore ne' una scelta a caso."""
+        idoneo = Stato().pulls[0]
+        estranee = [dict(idoneo, number=100 + i, user={"login": "non-autore"}) for i in range(99)]
+        pagine = [estranee + [dict(idoneo, state="closed")], []]
+        risultato, richieste = self._esegui_su_pagine_finte(pagine)
+        self.assertEqual(risultato, 0)
+        self.assertEqual(richieste, ["pulls?state=open&per_page=100&page=1",
+                                     "pulls?state=open&per_page=100&page=2"])
 
     def test_05_iniezione_nel_diff_resta_testo(self):
         with tempfile.TemporaryDirectory() as d:
