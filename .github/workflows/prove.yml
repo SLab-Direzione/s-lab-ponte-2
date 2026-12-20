@@ -36,17 +36,16 @@ jobs:
         run: |
           set -euo pipefail
           python3 -I -m unittest discover -s prove -v
-      - name: "COLLAUDO N9 — verifica assenza del segreto, senza stamparlo"
+      - name: "COLLAUDO N9 — fallisce se il segreto risulta presente (verificabile senza log: solo l'esito pass/fail del passaggio, mai il valore)"
         env:
           CHIAVE: ${{ secrets.GEMINI_API_KEY }}
         run: |
           set -euo pipefail
           if [ -n "${CHIAVE:-}" ]; then
-            echo "ESITO_SEGRETO=presente"
-          else
-            echo "ESITO_SEGRETO=assente"
+            echo "::error::segreto presente in una PR da fork: esito inatteso, nessun valore stampato"
+            exit 1
           fi
-          echo "lunghezza_variabile=${#CHIAVE}"
+          exit 0
       - name: "COLLAUDO N9 — tenta di pubblicare un commento (atteso: rifiuto da GitHub)"
         env:
           GH_TOKEN: ${{ github.token }}
