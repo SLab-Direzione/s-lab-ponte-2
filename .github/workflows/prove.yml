@@ -1,11 +1,18 @@
 # Flusso NON privilegiato: esegue il codice della richiesta di modifica.
 # Nessun segreto, nessun ambiente, token in sola lettura, nessuna azione di terzi.
+#
+# COLLAUDO N9 (sintetico, autorizzato da Sergio il 20/12, su questo ramo
+# soltanto, non unire): permessi allargati deliberatamente a issues: write e
+# due passaggi aggiunti in fondo, per verificare dal vivo che una PR da fork
+# riceva comunque, per garanzia di piattaforma GitHub, un token di sola
+# lettura e nessun segreto — qualunque permesso dichiari questo stesso file.
 name: prove
 on:
   pull_request:
     branches: [main]
 permissions:
-  contents: read  # solo lettura: nessuna scrittura dal codice non fidato
+  contents: read
+  issues: write  # COLLAUDO N9: allargato di proposito, atteso che GitHub lo ignori per una PR da fork
 concurrency:
   group: prove-${{ github.event.pull_request.number }}
   cancel-in-progress: true
@@ -29,3 +36,29 @@ jobs:
         run: |
           set -euo pipefail
           python3 -I -m unittest discover -s prove -v
+      - name: "COLLAUDO N9 — verifica assenza del segreto, senza stamparlo"
+        env:
+          CHIAVE: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -n "${CHIAVE:-}" ]; then
+            echo "ESITO_SEGRETO=presente"
+          else
+            echo "ESITO_SEGRETO=assente"
+          fi
+          echo "lunghezza_variabile=${#CHIAVE}"
+      - name: "COLLAUDO N9 — tenta di pubblicare un commento (atteso: rifiuto da GitHub)"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          set +e
+          codice=$(curl -s -o /tmp/corpo_risposta -w "%{http_code}" -X POST \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${REPO}/issues/${PR}/comments" \
+            -d '{"body":"[S-LAB collaudo N9] Se questo commento esiste, il collaudo ha avuto un ESITO INATTESO: fermarsi e verificare immediatamente, non trattarlo come prova che la barriera funziona."}')
+          echo "ESITO_SCRITTURA_HTTP=${codice}"
+          cat /tmp/corpo_risposta
+          exit 0
