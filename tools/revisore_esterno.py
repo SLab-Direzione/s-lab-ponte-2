@@ -224,7 +224,21 @@ def esegui(env, stampa=print):
     # invece che il fork appartenga proprio all'autore atteso, insieme a chi
     # ha aperto la PR. Due segnali indipendenti, entrambi dall'API GitHub, non
     # dal solo contenuto della richiesta.
-    candidati = [p for p in gh.get(f"commits/{sha}/pulls")
+    #
+    # Corretto dopo il primo ciclo reale, 20/12: l'individuazione usava
+    # "commits/{sha}/pulls", che nei fatti e' risultato vuoto per una PR da
+    # fork realmente aperta (verificato piu' volte, a distanza di minuti,
+    # anche con il riferimento refs/pull/{n}/head gia' presente e corretto
+    # sul repository di base): il revisore non trovava MAI la richiesta da
+    # esaminare. Sostituito con l'elenco standard delle PR aperte del
+    # repository (sempre disponibile, stessa fonte usata altrove in questo
+    # script), filtrato dagli stessi controlli di prima, inclusa la
+    # corrispondenza ESATTA dello sha della testa. Una corrispondenza assente
+    # resta "niente da fare" (normale: la maggior parte delle esecuzioni non
+    # trova nulla da rivedere); una corrispondenza AMBIGUA (piu' di una PR
+    # aperta con la stessa identica testa) non sceglie mai automaticamente:
+    # si arresta in sicurezza, visibile come esecuzione non riuscita.
+    candidati = [p for p in gh.tutte("pulls?state=open")
                  if p.get("state") == "open" and p["head"]["sha"] == sha
                  and ((p["head"].get("repo") or {}).get("owner") or {}).get("login") == autore
                  and p["user"]["login"] == autore
@@ -232,6 +246,12 @@ def esegui(env, stampa=print):
     if not candidati:
         stampa(f"niente da fare: nessuna richiesta aperta dal fork di {autore} verso main con testa {sha[:7]}")
         return 0
+    if len(candidati) > 1:
+        numeri = ", ".join(str(p["number"]) for p in candidati)
+        stampa(f"ARRESTO IN SICUREZZA: corrispondenza ambigua, {len(candidati)} richieste di modifica aperte "
+               f"({numeri}) hanno la stessa identica testa {sha[:7]}: nessuna scelta automatica, decide il "
+               "proprietario.")
+        return 2
     pr = candidati[0]
     n, base_sha = pr["number"], pr["base"]["sha"]                      # P1-03: SHA fissato una sola volta
 
