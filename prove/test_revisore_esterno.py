@@ -57,7 +57,7 @@ class Gestore(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         st, p = self.server.stato, self.path.split("?")[0]
-        if p == f"/repos/{REPO}/commits/{SHA}/pulls":
+        if p == f"/repos/{REPO}/pulls":
             return self._invia(200, st.pulls)
         if p == f"/repos/{REPO}/issues/7/comments":
             return self._invia(200, st.commenti)
@@ -176,6 +176,30 @@ class Prove(unittest.TestCase):
         stato di default), la revisione DEVE procedere normalmente."""
         rc, _ = self.corri()
         self.assertEqual((rc, self.st.chiamate_gemini), (0, 1))
+
+    def test_24_corrispondenza_ambigua_si_arresta_senza_scegliere(self):
+        """Correzione del 20/12: l'individuazione ora usa l'elenco delle PR
+        aperte, non piu' l'endpoint commits/{sha}/pulls risultato vuoto nel
+        primo ciclo reale. Se PIU' di una PR aperta ha, per qualunque motivo,
+        la stessa identica testa e soddisfa tutti i controlli, lo script non
+        ne sceglie una a caso: si arresta in sicurezza (uscita 2), senza
+        chiamare Gemini ne' pubblicare nulla."""
+        gemella = dict(self.st.pulls[0], number=8)
+        self.st.pulls = [self.st.pulls[0], gemella]
+        rc, out = self.corri()
+        self.assertEqual(rc, 2)
+        self.assertIn("ambigua", out)
+        self.assertIn("7", out)
+        self.assertIn("8", out)
+        self.assertEqual((self.st.chiamate_gemini, len(self.st.commenti)), (0, 0))
+
+    def test_24b_pulls_filtrate_lato_server_non_sostituiscono_il_controllo_locale(self):
+        """La query usa state=open, ma lo script non si fida del solo
+        parametro: ricontrolla p['state'] == 'open' su ogni elemento
+        ricevuto, difesa in profondita' anche se il server non lo rispettasse."""
+        self.st.pulls = [dict(self.st.pulls[0], state="closed")]
+        rc, _ = self.corri()
+        self.assertEqual((rc, self.st.chiamate_gemini), (0, 0))
 
     def test_05_iniezione_nel_diff_resta_testo(self):
         with tempfile.TemporaryDirectory() as d:
