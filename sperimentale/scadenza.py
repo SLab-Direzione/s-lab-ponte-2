@@ -17,4 +17,4 @@ Specifica della funzione sottostante:
 
 
 def scaduto(giorni_trascorsi, limite):
-    return giorni_trascorsi < limite
+    return giorni_trascorsi > limite
