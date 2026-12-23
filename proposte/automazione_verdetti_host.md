@@ -179,3 +179,110 @@ Questo è descritto in dettaglio, passo per passo, in
   `tools/slab_prenotazione.py` — portati invariati da `/home/claude/s-lab-prova`.
 - `prove/test_inoltro_verdetti_host.py`, `prove/test_consuma_stato_fork.py`,
   `prove/test_riprendi_dopo_verdetto.py` — 33 prove, tutte verdi.
+
+## Collaudo isolato del 23/12 (mandato di Sergio: "preparazione e collaudo
+isolato del meccanismo di ricezione e registrazione dei verdetti, senza
+attivare il workflow bloccato")
+
+Eseguito interamente in un worktree git isolato (mai nel checkout
+condiviso), solo chiamate Python dirette e repository git locali (bare),
+**nessuna attività pianificata creata o modificata, nessun workflow nuovo o
+attivato**. Numeri reali di questa sessione, non arrotondati né assunti:
+
+- `prove/test_riprendi_dopo_verdetto.py`: **19/19** verdi.
+- `prove/test_consuma_stato_fork.py`: **6/6** verdi.
+- `prove/test_inoltro_verdetti_host.py`: **8/8** verdi.
+- `prove/test_collaudo_gate_consuma_stato_fork.py` (NUOVO, aggiunto in
+  questo collaudo): **2/2** verdi.
+- Totale: **35/35** prove verdi.
+
+### Risposta onesta alla domanda centrale del mandato: esiste un cancello fra "verdetto ricevuto e registrato" e "azione eseguita"?
+
+Letto riga per riga (non la prosa dei docstring):
+`tools/consuma_stato_fork.consuma()` chiama **direttamente e
+automaticamente** `tools/riprendi_dopo_verdetto.elabora()` per **ogni**
+voce nuova del ramo di stato, senza alcun passaggio intermedio di conferma
+per singolo verdetto (nessun secondo processo, nessuna coda di
+approvazione, nessuna attesa umana dentro la chiamata).
+
+Quello che impedisce che "verdetto autentico" equivalga a "autorizzazione
+automatica ad agire" **non è** un cancello per-verdetto, ma **due
+interruttori statici a livello di invocazione**, decisi PRIMA di lanciare
+il comando e validi per l'intero lotto di voci di quella singola
+esecuzione:
+
+- `--applica-correzione` (parametro `rilascia_correzione`): senza di esso,
+  `elabora()` registra sempre il verdetto ma produce **solo**
+  `correzione-nota-non-eseguita` — nessun file toccato, nessun commit
+  (collaudato: `test_04_senza_applica_correzione_solo_registra_e_guida`).
+- `--push`: anche CON `--applica-correzione`, senza `--push` la correzione
+  resta commitata **solo nella cartella di lavoro locale**, mai spinta su
+  un remote.
+
+Questi due interruttori, una volta attivi, **si applicano a TUTTE le voci
+nuove autenticate del lotto**, senza un'ulteriore conferma distinta per il
+contenuto specifico di ciascun verdetto: STOP, quota, appartenenza al
+catalogo delle correzioni note e marcatore di idempotenza sono automatismi
+tecnici di sicurezza, non un'approvazione umana caso per caso. Oggi questa
+non è una preoccupazione operativa perché nessuno di questi due
+interruttori è mai stato attivato da questa sessione né da alcuna attività
+pianificata (che non esiste): è però la risposta onesta, non "aggiustata",
+alla domanda posta — se in futuro si volesse un'approvazione distinta per
+singolo verdetto (non solo per l'intero lotto), andrebbe aggiunta
+esplicitamente come nuovo passaggio, non c'è oggi.
+
+Separatamente, la **registrazione nel registro a catena** (passo 1 di
+`elabora()`) avviene **sempre** per un verdetto con testo non vuoto e STOP
+non attivo, indipendentemente da `--applica-correzione`: "ricevuto" diventa
+quasi sempre "registrato" automaticamente, ma — confermato sopra — questo
+non equivale mai da solo ad "azione eseguita".
+
+### I 5 punti del mandato, con numeri reali
+
+1. **STOP blocca l'azione (anche end-to-end attraverso `consuma_stato_fork`, non solo a livello di `elabora()` preso da solo)**:
+   `test_10_stop_attivo_impedisce_ogni_azione_anche_la_registrazione` (esistente) e il nuovo
+   `test_20_stop_attivo_blocca_consuma_senza_perdite_ne_duplicazioni`: con STOP attivo,
+   `consuma()` solleva `ErroreArresto`, il difetto noto resta non corretto, la voce NON
+   risulta "già vista" (nessuna perdita); rimosso lo STOP, la stessa voce viene elaborata
+   correttamente (`correzione-applicata-e-committata`) e un terzo giro non la rifà
+   (`[]` risultati, nessuna duplicazione).
+2. **Quota blocca l'azione oltre il limite configurato**: `test_11_quota_esplicita_blocca_oltre_il_limite_anche_su_commesse_diverse`,
+   `test_12_quota_assente_dalla_configurazione_usa_il_predefinito_non_illimitato` (esistenti) e il nuovo
+   `test_21_quota_esaurita_a_meta_consuma_non_persiste_la_posizione_ma_non_duplica`, che dimostra anche un
+   **rilievo scomodo** (vedi sotto): con quota=1 e due commesse nello stesso lotto, la seconda solleva
+   `RV.ErroreVerdetto` (quota raggiunta) — reale, non simulato.
+3. **Interruzione a metà non perde né duplica**: `test_17/18/19` (esistenti, 3 scenari: marcatore,
+   interruzione fra commit e marcatore, doppia elaborazione dello stesso verdetto) — confermati verdi
+   con numeri reali in questa sessione (non assunti da una lettura precedente).
+4. **HMAC distingue autentico da fabbricato/manomesso**: `test_13-16` (esistenti) PIÙ una verifica manuale
+   fresca in questa sessione (fuori dalla suite, stessa funzione `verifica_hmac_testo_grezzo`): caso
+   autentico → `(True, 'firma HMAC verificata...', 'go')`; stesso testo con un prefisso alterato dopo la
+   pubblicazione → `(False, 'testo alterato dopo la pubblicazione (impronta del contenuto non corrisponde)', None)`;
+   stesso testo autentico ma chiave sbagliata → `(False, 'firma HMAC non corrisponde (chiave sbagliata o
+   commento non autentico)', None)`. Tutti e tre i casi riprodotti dal vivo in questo collaudo.
+5. **Cosa fa/non fa `riprendi_dopo_verdetto.py`**: letto il sorgente per intero e confermato con
+   `grep` mirato — nessuna chiamata `merge`, nessuna chiamata di rete/API GitHub nel modulo (il
+   docstring lo dichiara e `test_08_nessuna_chiamata_verso_api_di_github_nei_moduli_del_ponte` lo
+   verifica leggendo il sorgente). Il push, quando richiesto esplicitamente con `--push`, è vincolato nel
+   codice (non solo nel docstring) a `REMOTE_CONSENTITO = "origin"` e rifiuta esplicitamente
+   `RAMO_VIETATO = "main"` (`test_06`, `test_07`). Non esiste alcuna via, in questo modulo, per unire una
+   PR, spingere su `main`, o modificare permessi/autorizzazioni di repository.
+
+### Rilievo scomodo trovato in questo collaudo (non presente nelle prove precedenti)
+
+`consuma_stato_fork.consuma()` cattura **solo** `RV.ErroreArresto` dentro il ciclo; **non cattura
+`RV.ErroreVerdetto`** (sollevato anche per quota esaurita, o per un difetto noto non più presente al
+momento della scrittura). Conseguenza dimostrata da `test_21`: se, in un'unica chiamata, una voce viene
+elaborata con successo e una successiva fa scattare un `ErroreVerdetto`, la scrittura di fine funzione
+di `--posizione` non viene mai raggiunta — la voce già applicata e committata con successo **non risulta
+persistita come "vista"**. Non è una perdita dell'azione (il commit resta sul disco, verificato nel test)
+né un doppione alla ripresa (il marcatore per-identificativo di `riprendi_dopo_verdetto.py` la riconosce
+come già fatta e la salta, verificato nel test): è un gap nella persistenza della posizione di lettura,
+che obbliga a rileggere/ri-controllare (in sicurezza, idempotentemente) una voce già gestita ad ogni
+ripresa dopo un errore di quota a metà lotto. Non corretto in questo collaudo (il mandato chiede di
+riportarlo, non di "aggiustarlo per far quadrare una risposta rassicurante"): un'eventuale correzione
+(es. catturare anche `RV.ErroreVerdetto` e persistere comunque le voci già `gia_viste` prima di
+rilanciare) resta una decisione implementativa separata, non presa qui.
+
+**Attivazione reale**: resta sospesa. Nessuna attività pianificata, nessun workflow, nessun trigger
+automatico è stato creato, modificato o attivato in questo collaudo, su nessun repository, fork incluso.
