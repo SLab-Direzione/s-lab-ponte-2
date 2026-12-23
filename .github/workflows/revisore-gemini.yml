@@ -1,0 +1,70 @@
+# Flusso PRIVILEGIATO. Gira sempre dal ramo main (workflow_run), dopo "prove".
+# Regola: nulla della richiesta di modifica viene scaricato come codice o eseguito.
+# Lo script e la specifica vengono letti da main, al commit di questo flusso.
+# La chiave sta nell'ambiente "revisore", limitato al ramo main: i rami non la vedono.
+name: revisore-gemini
+on:
+  workflow_run:  # zizmor: ignore[dangerous-triggers] nessun codice della richiesta viene eseguito; dati solo via API come testo; prove negative N1-N7
+    workflows: [prove]
+    types: [completed]
+permissions: {}
+# P1-01, rivisto per il modello a fork: "pull_requests[]" nel payload di
+# workflow_run e' valorizzato SOLO per le PR dello stesso repository; per le PR
+# da fork (il nostro caso ora: l'autore propone da un proprio fork verso il
+# repository ospite) resta sempre vuoto, quindi non si puo' usare il numero
+# di PR come chiave. Niente raggruppamento per singolo commit (riaprirebbe la
+# corsa critica fra commit diversi della stessa PR, gia' chiusa in P1-01):
+# un UNICO gruppo globale per l'intero flusso serializza tutte le revisioni,
+# una alla volta. Per il volume di questo progetto (collaudo, non produzione)
+# questo e' il modo piu' semplice e certamente corretto per evitare la corsa.
+concurrency:
+  group: revisore-gemini
+  cancel-in-progress: false
+jobs:
+  revisione:
+    # Pre-filtro economico (contesto "vars" non disponibile qui: vedi la
+    # tabella di disponibilita' dei contesti nella documentazione GitHub, che
+    # elenca solo github/needs/inputs per jobs.<job_id>.if). La verifica
+    # autorevole e completa resta quella fatta dallo script con SLAB_AUTORE
+    # (quella si', configurabile senza toccare questo file). Questo filtro
+    # serve solo a non eseguire il job per PR di sconosciuti contro il
+    # repository pubblico, prima ancora di spendere la chiamata a Gemini.
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.owner.login == 'SLab-Direzione'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: revisore
+    name: revisione
+    permissions:
+      contents: read        # leggere script, specifica e il confronto base...sha
+      pull-requests: write  # trovare la PR associata al commit; pubblicare/modificare il commento di
+                             # revisione. Sostituisce "issues: write" (20/12: riprodotto HTTP 403 nel
+                             # pubblicare un commento su una PR nonostante "issues: write" fosse presente
+                             # e confermato dal log della stessa esecuzione - una PR e' anche un issue,
+                             # ma l'endpoint dei commenti su una PR ha richiesto in pratica questo
+                             # permesso specifico. "write" include "read": copre anche la ricerca della
+                             # PR e la lettura dei commenti esistenti, prima fatte con pull-requests: read.
+    steps:
+      - name: Leggi lo script e la specifica da main (codice fidato)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA_MAIN: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          for f in tools/revisore_esterno.py SPECIFICA.md; do
+            mkdir -p "fidato/$(dirname "$f")"
+            gh api -H "Accept: application/vnd.github.raw" "repos/${REPO}/contents/${f}?ref=${SHA_MAIN}" > "fidato/${f}"
+          done
+      - name: Revisione (il diff e' solo testo)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          REVISORE_FIRMA_CHIAVE: ${{ secrets.REVISORE_FIRMA_CHIAVE }}  # P10-04: secondo segreto, firma il marcatore
+          GEMINI_MODELLO: ${{ vars.GEMINI_MODELLO }}
+          SLAB_AUTORE: ${{ vars.SLAB_AUTORE }}
+          SLAB_SPECIFICA: fidato/SPECIFICA.md
+        run: python3 -I fidato/tools/revisore_esterno.py
