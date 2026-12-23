@@ -87,6 +87,11 @@ class FissaggioCompleto(unittest.TestCase):
         # corrompe la catena sul fork: scrive una riga incoerente direttamente
         with tempfile.TemporaryDirectory() as d:
             subprocess.run(["git", "clone", "-q", "--branch", "stato-verdetti-host", self.fork, d], check=True)
+            # Identita' locale esplicita: un runner CI non ha un git config
+            # globale (visto fallire dal vero in Azioni GitHub il 23/12, "Author
+            # identity unknown"), a differenza di una macchina di sviluppo.
+            _git(d, "config", "user.email", "t@t.t")
+            _git(d, "config", "user.name", "t")
             percorso = os.path.join(d, IH.NOME_FILE_STATO)
             with open(percorso, "a") as f:
                 f.write(json.dumps({"id": "FALSO-999", "precedente": "0" * 64, "impronta": "0" * 64}) + "\n")
